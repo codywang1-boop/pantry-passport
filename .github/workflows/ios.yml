@@ -25,7 +25,7 @@ jobs:
   simulator:
     # The real app in Apple's iPhone Simulator. Separate from "build": a problem here does not stop the .ipa.
     needs: check
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -50,7 +50,7 @@ jobs:
           exit 1
   build:
     needs: check
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     env:
       BUILD_NO: ${{ github.run_number }}
       TAG: ${{ github.ref_name == 'main' && 'ios-latest' || 'ios-test' }}
