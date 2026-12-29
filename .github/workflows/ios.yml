@@ -22,6 +22,32 @@ jobs:
           npm install --no-save --no-audit --no-fund playwright
           npx playwright install --with-deps --only-shell chromium
           npm test
+  simulator:
+    # The real app in Apple's iPhone Simulator. Separate from "build": a problem here does not stop the .ipa.
+    needs: check
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Go through the app in the Simulator
+        run: bash scripts/sim-test.sh
+      - name: Publish the pictures (GitHub Release ios-sim)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls sim-out
+          for i in 1 2 3; do
+            gh release delete ios-sim -y --cleanup-tag || true
+            if gh release create ios-sim sim-out/* --target "$GITHUB_SHA" --prerelease \
+              --title "Simulator pictures (run ${{ github.run_number }})" --notes "Made by scripts/sim-test.sh. Not an app to install."; then exit 0; fi
+            sleep $((i * 10))
+          done
+          exit 1
   build:
     needs: check
     runs-on: macos-latest
@@ -43,7 +69,7 @@ jobs:
           xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath "$GITHUB_WORKSPACE/build" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee "$GITHUB_WORKSPACE/xcodebuild.log" | tail -n 40 \
-            || { grep -E "error:" "$GITHUB_WORKSPACE/xcodebuild.log" | sort -u; exit 1; }
+            || { grep -E "error:" "$GITHUB_WORKSPACE/xcodebuild.log" | sort -u | sed 's/^/::error::/'; exit 1; }
       - name: Package .ipa
         run: |
           APP=$(find "$GITHUB_WORKSPACE/build/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -1)

@@ -175,6 +175,21 @@ for (const engine of (process.env.ENGINES || 'chromium').split(',')) {
     }
   });
 
+  T('the simulator driver finishes both runs', async () => {
+    const ctx = await browser.newContext({ viewport: { width: 375, height: 667 } });
+    for (const phase of ['1', '2']) {
+      const { page, errors, asked } = await open({ ctx }), log = [];
+      page.on('console', m => log.push(m.text()));
+      await bill(page, { ready: false, message: 'Premium isn’t available yet.' });
+      await page.evaluate(() => { window.__SIM_PAUSE = 20; });
+      await page.addScriptTag({ content: await readFile(join(root, 'scripts/sim-driver.js'), 'utf8') });
+      for (let i = 0; i < 100 && !log.includes('SIMTEST done ' + phase); i++) await page.waitForTimeout(100);
+      assert.ok(log.includes('SIMTEST done ' + phase), log.join('\n')); assert.deepEqual(log.filter(l => /FAIL/.test(l)), []);
+      assert.equal(asked.length, 0); assert.deepEqual(errors, []); await page.close();
+    }
+    await ctx.close();
+  });
+
   T('test build is unlocked; the website is unchanged', async () => {
     let o = await open({ flags: true }); assert.equal(await o.page.evaluate(() => isPremium()), true); assert.equal(await o.page.locator('#openPrem').count(), 0); await o.ctx.close();
     o = await open({ native: false }); assert.equal(await o.page.evaluate(() => typeof PantryNative), 'undefined');

@@ -23,3 +23,5 @@ release/
 !plugins/pantry-native/ios/
 build-plist.json
 package-lock.json
+sim-out/
+build-sim/
