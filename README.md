@@ -14,16 +14,19 @@ Same app as the web version, wrapped for iPhone with Capacitor. It's built the s
 - Reading ingredients from a photo
 - Scanning a recipe from a photo
 
+## How the iPhone version works
+- The page is the same `www/` as the website. `www/ios-bridge.js` gives it the functions that Kotlin gives it on Android.
+- `plugins/pantry-native`: Swift code for the Premium subscription (App Store), camera permission and copying the shopping list.
+- `scripts/prepare-ios.sh`: every iPhone setting. All builds use it.
+- `node scripts/check-ios.mjs` stops a build when something is missing on iPhone. `npm test` runs the page with a pretend iPhone.
+
 ## Build the .ipa (no Mac needed)
-1. On github.com (account codywang1-boop), make a new **private** repo called `pantry-passport`.
-2. Upload everything in this folder **except** `node_modules`, `ios` and `build` (drag the files onto the repo page, then Commit).
-3. In Codemagic: Add application → GitHub → `pantry-passport` → it finds `codemagic.yaml`.
-4. Start the workflow **"Pantry Passport iOS (unsigned .ipa for Sideloadly)"**.
-5. When it's done (about 10–15 minutes), download `PantryPassport-unsigned.ipa` from Artifacts.
+Push to a branch named `ios-<version>`. GitHub Actions tests it, builds it and puts `PantryPassport.ipa` in the release `ios-test`. A push to `main` goes to `ios-latest`.
+These are test builds with Premium unlocked. Never send them to Apple; the App Store build is `ios-testflight` in `codemagic.yaml`.
 
 ## Install on your iPhone
 1. Plug the iPhone into the PC and open **Sideloadly**.
-2. Drag in `PantryPassport-unsigned.ipa` and sign in with your Apple ID. Then tap Start.
+2. Drag in `PantryPassport.ipa` and sign in with your Apple ID. Then tap Start.
 3. On the iPhone, open Settings → General → VPN & Device Management → trust your Apple ID.
 4. With a free Apple ID the app works for 7 days, then reinstall it with Sideloadly. A paid Apple Developer account ($99 a year) is needed for TestFlight and the App Store.
 

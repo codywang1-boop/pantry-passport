@@ -123,9 +123,18 @@ select.pick{padding:9px 12px}
 .mine-badge{font-family:"Familjen Grotesk",sans-serif;font-size:12px;font-weight:700;padding:3px 8px;border-radius:6px;border:1.5px solid var(--green);color:var(--green);margin-left:8px;vertical-align:4px}
 .thumb{width:76px;height:56px;border-radius:var(--r-sm);object-fit:cover;flex:none;margin-left:auto}
 
+html.iphone .stamps{grid-template-columns:repeat(3,minmax(0,1fr))} html.iphone .stamp{min-width:0;overflow-wrap:anywhere}
+html.iphone select{font-size:16px} /* iPhone zooms in on smaller boxes */
+/* iPhone app: keep the clock readable when the page scrolls under it */
+html.iphone body::before{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:#5b4bff;z-index:9}
+
 /* Recipe sheet */
 .overlay{position:fixed;inset:0;background:rgba(8,26,24,.55);display:none;align-items:flex-end;justify-content:center;z-index:10}
 .overlay.open{display:flex}
+/* Tester feedback 11-23: the page behind an open recipe could still scroll. Lock it while a sheet is open. */
+html:has(.overlay.open),body:has(.overlay.open){overflow:hidden}
+.overlay{overscroll-behavior:contain}
+.sheet{overscroll-behavior:contain}
 .sheet{background:var(--page);width:100%;max-width:720px;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:22px 20px calc(44px + env(safe-area-inset-bottom));border-top:4px solid var(--gold);animation:rise .22s ease-out}
 @keyframes rise{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
 @media (prefers-reduced-motion: reduce){ .sheet{animation:none} }
@@ -337,6 +346,8 @@ input[type=text]{background:var(--paper);border-color:transparent}
 </div>
 
 <script src="ai-bridge.js"></script>
+<script src="build-flags.js"></script>
+<script src="ios-bridge.js"></script>
 <script>
 // ---------- Data ----------
 const CUISINES = {
@@ -571,11 +582,14 @@ function localSearch(){
    .map(r=>{ const all=[...r.core,...r.extra];
      const uses=all.filter(i=>has(have,i)), missing=all.filter(i=>!has(have,i));
      const coreHit=r.core.filter(i=>has(have,i)).length/r.core.length;
-     return {...r, uses, missing, score:coreHit, why:`A classic ${r.cuisine} dish, ${r.region} style.`,
+     return {...r, uses, missing, score:coreHit, why:`A classic ${r.cuisine} dish, ${styleOf(r.region)}.`,
        ingredients:all.map(i=>({item:i,amount:""}))}; })
    .filter(r=>$("strict").checked ? (r.score===1 && r.missing.length<=2) : r.score>=0.5)
    .sort((a,b)=>(b.score-a.score)||(a.missing.length-b.missing.length));
 }
+
+// "Sichuan" -> "Sichuan style"; "Home-style" stays "Home-style" (not "Home-style style"). Checked by tests\dish-text.test.js
+function styleOf(region){ return /style$/i.test(region) ? region : region + " style"; }
 
 // ---------- List all dishes (no ingredients needed) ----------
 function listAll(quiet){
@@ -583,7 +597,7 @@ function listAll(quiet){
   const have=[...S.ings,...S.staples].map(canon);
   const book=BOOK.map(r=>{ const all=[...r.core,...r.extra];
     return {...r, uses:all.filter(i=>has(have,i)), missing:all.filter(i=>!has(have,i)),
-      why:`A classic ${r.cuisine} dish, ${r.region} style.`, ingredients:all.map(i=>({item:i,amount:""}))}; });
+      why:`A classic ${r.cuisine} dish, ${styleOf(r.region)}.`, ingredients:all.map(i=>({item:i,amount:""}))}; });
   const mineAll=mine.filter(r=>chosen(r.cuisine)).map(withUse);
   const order=Object.keys(CUISINES);
   S.results=mineAll.concat(book.filter(r=>chosen(r.cuisine))).sort((a,b)=>(order.indexOf(a.cuisine)-order.indexOf(b.cuisine))||a.name.localeCompare(b.name));
@@ -624,13 +638,17 @@ Return JSON only, no prose:
   return list.map(d=>({...d, time:+d.time||0, uses:d.uses||[], missing:strict?[]:(d.missing||[]), ingredients:d.ingredients||[], steps:d.steps||[]}));
 }
 
-// ---------- Premium (Android app only: Google Play subscription) ----------
-const IS_ANDROID = !!window.PantryNative;
+// ---------- Premium (phone apps only: Google Play or App Store subscription; the website has no paywall) ----------
+const IN_APP = !!window.PantryNative;
+const IPHONE = IN_APP && !!window.PantryNative.isIphone;
+const SHOP = IPHONE ? "the App Store" : "Google Play";
+const CANCEL_AT = IPHONE ? "in the Settings app under your name > Subscriptions" : "in Google Play";
 let BILL = {};
-try{ if(IS_ANDROID) BILL = JSON.parse(window.PantryNative.billingState()||"{}"); }catch(e){}
+try{ if(IN_APP) BILL = JSON.parse(window.PantryNative.billingState()||"{}"); }catch(e){}
 const CODE_HASH = "8ef3d77513763d4d17401bbe316b95703d8635bceb220651c938f1c0176545ea";
 let CODE_OK = false; try{ CODE_OK = localStorage.getItem("pp_code_ok")===CODE_HASH; }catch(e){}
-function isPremium(){ return !IS_ANDROID || !!BILL.premium || CODE_OK; }
+if(IPHONE) CODE_OK = false; // Apple allows no unlock codes
+function isPremium(){ return !IN_APP || !!BILL.premium || CODE_OK; }
 async function tryCode(raw){
   const v=(raw||"").trim().toUpperCase().replace(/\s+/g,"");
   if(!v) return false;
@@ -640,10 +658,10 @@ async function tryCode(raw){
   CODE_OK=true; try{ localStorage.setItem("pp_code_ok",CODE_HASH); }catch(e){}
   return true;
 }
-window.__pantryBilling = st => { BILL = st||{}; renderPremiumBar(); if($("paywall")) openPaywall(); };
+window.__pantryBilling = st => { BILL = st||{}; renderPremiumBar(); if($("paywall") && $("overlay").classList.contains("open")) openPaywall(); };
 function renderPremiumBar(){
   const bar=$("premiumBar"); if(!bar) return;
-  if(!IS_ANDROID){ bar.classList.add("hidden"); return; }
+  if(!IN_APP){ bar.classList.add("hidden"); return; }
   bar.classList.remove("hidden");
   bar.innerHTML = CODE_OK && !BILL.premium
     ? `<span>✨ Premium is on (access code)</span>`
@@ -654,7 +672,7 @@ function renderPremiumBar(){
   const o=$("openPrem"); if(o) o.onclick=()=>openPaywall();
 }
 function openPaywall(why){
-  const days=BILL.trialDays||14, price=BILL.price||"$4.99";
+  const days=BILL.trialDays||14, price=BILL.price||(IPHONE?"":"$4.99");
   if(isPremium()){ if($("paywall")) closeSheet(); return; }
   $("sheet").dataset.key="";
   $("sheet").innerHTML = `<div id="paywall">
@@ -667,31 +685,42 @@ function openPaywall(why){
       <li><b>Snap your fridge</b>: take photos and the app finds your ingredients</li>
       <li><b>Scan recipes</b> from cards, cookbooks or screenshots, in any language</li>
     </ul>
-    <div class="havebox" style="text-align:center"><b style="font-family:Outfit,sans-serif;font-size:20px">${BILL.trialDays?`${days} days free`:price+" / month"}</b>
-      <div class="hint">${BILL.trialDays?`Then ${price} a month. Cancel anytime in Google Play before the trial ends and you won't be charged.`:`Renews monthly. Cancel anytime in Google Play.`}</div></div>
-    <button class="primary" id="buyPrem" style="width:100%;padding:15px;margin-top:14px;font-size:17px">${BILL.trialDays?`Start ${days}-day free trial`:`Subscribe for ${price}/month`}</button>
-    <button class="ghost" id="restorePrem" style="width:100%;margin-top:10px">I already subscribed</button>
-    <div id="codeBox" style="margin-top:10px"><a href="#" id="haveCode" style="font-size:14px">I have an access code</a></div>
-    <div class="status" id="payStatus">${BILL.pending?"Your payment is pending in Google Play.":esc(BILL.message||"")}</div>
+    <div class="havebox" style="text-align:center"><b style="font-family:Outfit,sans-serif;font-size:20px">${BILL.trialDays?`${days} days free`:price?price+" / month":"Monthly subscription"}</b>
+      <div class="hint">${BILL.trialDays?`Then ${price} a month. Cancel anytime ${CANCEL_AT} before the trial ends and you won't be charged.`:`Renews monthly. Cancel anytime ${CANCEL_AT}.`}</div></div>
+    <button class="primary" id="buyPrem" style="width:100%;padding:15px;margin-top:14px;font-size:17px">${BILL.trialDays?`Start ${days}-day free trial`:price?`Subscribe for ${price}/month`:"Subscribe"}</button>
+    <button class="ghost" id="restorePrem" style="width:100%;margin-top:10px">${IPHONE?"Restore purchases":"I already subscribed"}</button>
+    ${IPHONE?"":`<div id="codeBox" style="margin-top:10px"><a href="#" id="haveCode" style="font-size:14px">I have an access code</a></div>`}
+    <div class="status" id="payStatus">${BILL.pending?(IPHONE?"Waiting for approval. Premium turns on as soon as it's approved.":"Your payment is pending in Google Play."):esc(BILL.message||"")}</div>
     <p class="hint">Free forever: the 64-dish recipe book, Show all dishes, your own typed recipes and shopping lists.</p>
+    ${IPHONE?`<p class="hint"><a href="https://codywang1-boop.github.io/pantry-passport/privacy.html" target="_blank">Privacy policy</a> · <a href="https://www.apple.com/legal/internet-services/itunes/dev/stdeula/" target="_blank">Terms of use</a></p>`:""}
   </div>`;
   $("overlay").classList.add("open");
   $("closeSheet").onclick=closeSheet;
-  $("buyPrem").onclick=()=>{ $("payStatus").textContent = BILL.ready ? "Opening Google Play…" : "Connecting to Google Play…"; try{ window.PantryNative.billingBuy(); }catch(e){ $("payStatus").textContent="Google Play isn't available here."; } };
-  $("haveCode").onclick=ev=>{ ev.preventDefault();
+  $("buyPrem").onclick=()=>{ $("payStatus").textContent = (BILL.ready ? "Opening " : "Connecting to ")+SHOP+"…"; try{ window.PantryNative.billingBuy(); }catch(e){ $("payStatus").textContent=(IPHONE?"The App Store":SHOP)+" isn't available here."; } };
+  if($("haveCode")) $("haveCode").onclick=ev=>{ ev.preventDefault();
     $("codeBox").innerHTML=`<div style="display:flex;gap:8px"><input id="codeIn" placeholder="Access code" autocapitalize="characters" style="flex:1"><button class="ghost" id="codeGo">Unlock</button></div>`;
     $("codeIn").focus();
     $("codeGo").onclick=async()=>{ if(await tryCode($("codeIn").value)){ renderPremiumBar(); $("payStatus").textContent="Premium unlocked."; setTimeout(closeSheet,700); } else { $("payStatus").textContent="That code isn't valid."; } };
   };
-  $("restorePrem").onclick=()=>{ $("payStatus").textContent="Checking with Google Play…"; try{ window.PantryNative.billingRefresh(); }catch(e){} setTimeout(()=>{ if(!BILL.premium && $("payStatus")) $("payStatus").textContent="No active subscription found for this Google account."; },4000); };
+  $("restorePrem").onclick=()=>{ $("payStatus").textContent=`Checking with ${SHOP}…`;
+    if(IPHONE){ window.PantryNative.billingRestore(); return; } // the App Store answers through __pantryBilling
+    try{ window.PantryNative.billingRefresh(); }catch(e){} setTimeout(()=>{ if(!BILL.premium && $("payStatus")) $("payStatus").textContent="No active subscription found for this Google account."; },4000); };
 }
 function needPremium(why){ if(isPremium()) return false; openPaywall(why); return true; }
-// Photo buttons are Premium on Android: stop the picker and show the offer instead.
+// Photo buttons are Premium in the phone apps: stop the picker and show the offer instead.
 document.addEventListener("click", e=>{
-  if(isPremium()) return;
   const inp = e.target.closest && e.target.closest("label")?.querySelector('input[type=file]');
   const t = e.target.matches && e.target.matches('input[type=file]') ? e.target : inp;
   if(!t || t.id==="fPhoto") return;
+  if(isPremium()){
+    if(IPHONE && t.hasAttribute("capture") && window.PantryNative.cameraBlocked()){
+      e.preventDefault(); e.stopPropagation();
+      const st=$(t.id==="scanCamera"?"mineStatus":"photoStatus"); st.className="status err";
+      st.textContent="Camera is blocked. Open the Settings app, find Pantry Passport and turn on Camera. Or pick a photo from your gallery.";
+      st.scrollIntoView({block:"center"}); // not behind the Find dishes button
+    }
+    return;
+  }
   e.preventDefault(); e.stopPropagation();
   openPaywall(t.id==="scanCamera"||t.id==="scanInput" ? "Scanning recipes from photos is part of Premium." : "Finding ingredients in your photos is part of Premium.");
 }, true);
@@ -712,7 +741,7 @@ $("goBtn").onclick = async () => {
       }
     }else{
       S.results = mineMatches().concat(localSearch());
-      $("modeNote").innerHTML = IS_ANDROID
+      $("modeNote").innerHTML = IN_APP
         ? `Matches from the built-in recipe book (${BOOK.length} dishes) and your own recipes. <a href="#" id="noteAI">✨ Get AI dish ideas</a>`
         : `Matches from the built-in recipe book (${BOOK.length} dishes) and your own recipes.`;
       const na=$("noteAI"); if(na) na.onclick=ev=>{ ev.preventDefault(); openPaywall("AI dish ideas are part of Premium."); };
@@ -852,12 +881,14 @@ document.querySelectorAll(".helpbtn").forEach(b=>b.onclick=()=>{
 
 // ---------- My recipes (stored in your account when possible) ----------
 let mine = [], mineCol = null;
-const mineLocal = { load(){ mine = store.get("pp_mine", []); }, save(){ store.set("pp_mine", mine); } };
+const mineLocal = { load(){ mine = store.get("pp_mine", []); }, save(){
+  try{ localStorage.setItem("pp_mine", JSON.stringify(mine)); }catch(e){ throw {code:"quota_exceeded"}; } } };
 function setMineStatus(t, err){ const s=$("mineStatus"); s.className="status"+(err?" err":""); s.textContent=t||""; }
 async function putMine(r){
+  const before=mine.slice();
   const i=mine.findIndex(m=>m.id===r.id); if(i>-1) mine[i]=r; else mine.unshift(r);
   if(mineCol){ await mineCol.doc(r.id).set(JSON.parse(JSON.stringify(r))); }
-  else mineLocal.save();
+  else try{ mineLocal.save(); }catch(e){ mine=before; throw e; } // phone storage full: say so, keep the old list
   renderMine();
 }
 async function delMine(id){

@@ -1,0 +1,10 @@
+{
+  "name": "pantry-native",
+  "version": "1.0.5",
+  "description": "Pantry Passport iPhone parts: the Premium subscription, camera permission and copying the shopping list",
+  "main": "index.js",
+  "license": "UNLICENSED",
+  "files": ["ios/", "index.js", "PantryNative.podspec"],
+  "capacitor": { "ios": { "src": "ios" } },
+  "peerDependencies": { "@capacitor/core": ">=7.0.0" }
+}

@@ -2,48 +2,53 @@ name: Build iPhone app (unsigned .ipa for Sideloadly)
 on:
   workflow_dispatch:
   push:
-    branches: [main]
-    paths: ["www/**", "capacitor.config.json", "package.json", "assets/**", "make-icons.js", ".github/workflows/ios.yml"]
+    branches: [main, "ios-*"]
+    paths: ["www/**", "plugins/**", "scripts/**", "tests/**", "resources/**", "capacitor.config.json", "package.json", ".github/workflows/ios.yml"]
 permissions:
   contents: write
+concurrency:
+  group: ios-${{ github.ref_name == 'main' && 'latest' || 'test' }}
 jobs:
-  build:
-    runs-on: macos-latest
+  check:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - name: Install packages
-        run: npm install --no-audit --no-fund
-      - name: Add iOS platform
-        run: npx cap add ios
-      - name: App icon and launch screen
+          node-version: 22
+      - run: node scripts/check-ios.mjs --store
+      - name: Test the app page in a browser
         run: |
-          node make-icons.js
-          npx @capacitor/assets generate --ios --iconBackgroundColor '#5b4bff' --splashBackgroundColor '#5b4bff'
-      - name: Sync web app into iOS
-        run: npx cap sync ios
-      - name: Camera and photo permissions, version
-        run: |
-          PLIST=ios/App/App/Info.plist
-          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string 'Take photos of your ingredients or a recipe.'" $PLIST || true
-          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string 'Pick photos of your ingredients, recipes or dishes.'" $PLIST || true
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.0" $PLIST || true
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" $PLIST || true
+          npm install --no-save --no-audit --no-fund playwright
+          npx playwright install --with-deps --only-shell chromium
+          npm test
+  build:
+    needs: check
+    runs-on: macos-latest
+    env:
+      BUILD_NO: ${{ github.run_number }}
+      TAG: ${{ github.ref_name == 'main' && 'ios-latest' || 'ios-test' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - name: Create iOS project (Premium unlocked for testing)
+        run: bash scripts/prepare-ios.sh test
       - name: Build unsigned app
         run: |
           cd ios/App
-          if [ -d App.xcworkspace ]; then TARGET="-workspace App.xcworkspace"; else TARGET="-project App.xcodeproj"; fi
-          xcodebuild $TARGET -scheme App -configuration Release -sdk iphoneos \
-            -derivedDataPath "$GITHUB_WORKSPACE/build" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -n 40
+          set -o pipefail
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath "$GITHUB_WORKSPACE/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tee "$GITHUB_WORKSPACE/xcodebuild.log" | tail -n 40 \
+            || { grep -E "error:" "$GITHUB_WORKSPACE/xcodebuild.log" | sort -u; exit 1; }
       - name: Package .ipa
         run: |
           APP=$(find "$GITHUB_WORKSPACE/build/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -1)
           mkdir -p Payload && cp -R "$APP" Payload/
-          zip -qr PantryPassport.ipa Payload
-          ls -lh PantryPassport.ipa
+          zip -qry PantryPassport.ipa Payload
       - uses: actions/upload-artifact@v4
         with:
           name: PantryPassport-ipa
@@ -52,5 +57,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete ios-latest -y --cleanup-tag || true
-          gh release create ios-latest PantryPassport.ipa --title "Pantry Passport for iPhone (build ${{ github.run_number }})" --notes "Unsigned .ipa. Install with Sideloadly on a computer: plug in the iPhone, drag in this file, sign in with an Apple ID, Start. Then on the iPhone: Settings > General > VPN & Device Management > trust the Apple ID."
+          V=$(node -p "require('./package.json').version")
+          # GitHub sometimes answers HTTP 500, so try a few times. The .ipa is also kept as an artifact above.
+          for i in 1 2 3 4 5; do
+            gh release delete "$TAG" -y --cleanup-tag || true
+            if gh release create "$TAG" PantryPassport.ipa --target "$GITHUB_SHA" --prerelease \
+              --title "Pantry Passport for iPhone $V (build $BUILD_NO, $GITHUB_REF_NAME)" \
+              --notes "TEST build for Sideloadly: Premium is unlocked. Never send this file to Apple."; then exit 0; fi
+            echo "Publishing failed (try $i of 5)"; sleep $((i * 10))
+          done
+          exit 1
